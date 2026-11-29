@@ -5,7 +5,9 @@ import mongoose from "mongoose";
 import { authOptions } from "../auth/[...nextauth]/route";
 import Review from "@/services/models/Review";
 import UserApplication from "@/services/models/UserApplication";
+import LoyaltyPoints from "@/services/models/LoyaltyPoints";
 import connectDB from "@/lib/db";
+import { serializePublicReview } from "@/lib/review-serialization";
 
 // SECURITY: Schema for creating reviews.
 const reviewSchema = z.object({
@@ -54,7 +56,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: true,
       data: {
-        reviews,
+        reviews: reviews.map(serializePublicReview),
         totalReviews,
         averageRating: Math.round(averageRating * 10) / 10 // Round to 1 decimal
       }
@@ -136,9 +138,17 @@ export async function POST(request: Request) {
       isAnonymous,
     });
 
+    // SECURITY: Award one point only after the server has verified and created
+    // a review for a completed booking. Clients cannot choose the amount.
+    await LoyaltyPoints.findOneAndUpdate(
+      { userId: session.user.id },
+      { $inc: { points: 1 } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+
     return NextResponse.json({
       success: true,
-      data: review,
+      data: serializePublicReview(review),
       message: "Review submitted successfully!"
     });
   } catch (error) {

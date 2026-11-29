@@ -26,10 +26,8 @@ export async function POST(req: Request) {
     await connectDB();
 
     const json = await req.json();
-    console.log(" DEBUG: Received request data:", json);
 
     const parsed = signupSchema.safeParse(json);
-    console.log(" DEBUG: Validation result:", parsed.success);
 
     if (!parsed.success) {
       console.error(" Validation Error:", parsed.error.issues);
@@ -68,7 +66,6 @@ export async function POST(req: Request) {
         role: "user",
       });
 
-      console.log(" User successfully created in database:", email);
       return NextResponse.json(
         { message: "User created successfully" },
         { status: 201, headers },
