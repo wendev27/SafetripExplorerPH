@@ -1,231 +1,41 @@
 # 🛡️ SafeTrip Explorer PH
 
-**Security-Focused Full-Stack Web Application**
-**Next.js • TypeScript • PostgreSQL **
+Security-focused full-stack web app built with Next.js, TypeScript and PostgreSQL.
+Started as an Information Security course project, then scanned with OWASP ZAP and
+hardened through remediation pull requests.
 
----
+## What it demonstrates
 
-# 📖 Overview
+- **Authentication:** JWT access and refresh tokens, refresh token rotation, HTTP-only cookies
+- **Authorization:** role-based access control (RBAC) on protected routes and API endpoints
+- **Session management:** stored refresh tokens, expiry, device tracking
+- **Web security:** CSRF protection, HTTP security headers, secure cookie handling
+- **Password handling:** hashing and verification, no plain-text storage
+- **Input validation:** server-side request, email and password validation
 
-SafeTrip Explorer PH is a security-focused full-stack web application developed as part of our **Information Security** course.
+## Security testing and remediation
 
-Rather than focusing only on application features, this project was created to explore, implement, and evaluate modern web security concepts commonly used in secure software development.
+Scanned the running app with OWASP ZAP, reviewed the code, and fixed findings through pull requests:
 
-Throughout development, we practiced secure authentication, authorization, session management, token-based security, secure API design, and common web security defenses while performing vulnerability assessments using OWASP testing tools.
+- Security headers and cross-origin signup access: [#3](https://github.com/wendev27/SafetripExplorerPH/pull/3) to [#6](https://github.com/wendev27/SafetripExplorerPH/pull/6)
 
-The primary objective of this project was to better understand how secure web applications are designed, how common web vulnerabilities can be mitigated, and how security should be considered throughout the software development lifecycle.
+## Stack
 
----
+| Layer | Technology |
+|---|---|
+| Frontend | Next.js, React, TypeScript, Tailwind CSS |
+| Backend | Next.js API routes |
+| Database | PostgreSQL |
+| Auth | JWT, HTTP-only cookies |
+| Testing | OWASP ZAP |
 
-# 🎯 Project Objectives
+## Authentication flow
 
-The objectives of this project were to:
+Register → hash password → login → verify credentials → issue access and refresh tokens →
+store refresh token → set HTTP-only cookie → on access token expiry, validate refresh
+token → rotate and issue new tokens.
 
-* Practice secure authentication and authorization techniques.
-* Implement modern JWT-based session management.
-* Explore secure token lifecycle management.
-* Apply secure password handling techniques.
-* Learn Role-Based Access Control (RBAC).
-* Protect web applications against common attack vectors.
-* Perform vulnerability assessment using OWASP ZAP.
-* Gain practical experience designing security-aware web applications.
+## Scope and limitations
 
----
-
-# 🔐 Security Concepts Practiced
-
-## Authentication
-
-* JWT Authentication
-* Access Tokens
-* Refresh Tokens
-* Refresh Token Rotation
-* HTTP-only Cookies
-* Secure Login & Logout
-* Protected Routes
-
----
-
-## Authorization
-
-* Role-Based Access Control (RBAC)
-* Protected API Endpoints
-* Permission Validation
-
----
-
-## Session Management
-
-* Refresh Token Storage
-* Session Tracking
-* Device Information
-* Token Expiration
-* Session Lifecycle Management
-
----
-
-## Secure Password Handling
-
-* Password Hashing
-* Password Verification
-* No Plain-Text Password Storage
-
----
-
-## Input Validation
-
-* Server-side Validation
-* Request Validation
-* Email Validation
-* Password Validation
-
----
-
-## Web Security
-
-* CSRF Protection
-* HTTP Security Headers
-* Secure Cookie Management
-* OWASP Top 10 Awareness
-
----
-
-## Security Testing
-
-* OWASP ZAP Vulnerability Assessment
-* Authentication Flow Testing
-* Security Header Verification
-* Protected Endpoint Testing
-
----
-
-# 🛠️ Technologies Used
-
-## Frontend
-
-* Next.js
-* React
-* TypeScript
-* Tailwind CSS
-
-## Backend
-
-* Next.js API Routes
-
-## Database
-
-* PostgreSQL
-
-## Authentication
-
-* JWT
-* HTTP-only Cookies
-
-## Security
-
-* OWASP ZAP
-* Role-Based Access Control (RBAC)
-* Refresh Token Rotation
-
----
-
-# 🏗️ Authentication Flow
-
-```text
-User Registration
-        │
-        ▼
-Password Hashing
-        │
-        ▼
-User Login
-        │
-        ▼
-Credential Verification
-        │
-        ▼
-Generate Access Token
-        │
-        ▼
-Generate Refresh Token
-        │
-        ▼
-Store Refresh Token
-        │
-        ▼
-HTTP-only Cookie
-        │
-        ▼
-Authenticated Requests
-        │
-        ▼
-Access Token Expires
-        │
-        ▼
-Refresh Token Validation
-        │
-        ▼
-Issue New Access Token
-        │
-        ▼
-Continue Secure Session
-```
-
----
-
-# 🧪 Security Evaluation
-
-As part of the project, we explored and evaluated several security mechanisms commonly found in modern web applications.
-
-Testing activities included:
-
-* Authentication flow validation
-* Authorization testing
-* Protected endpoint verification
-* Security header inspection
-* Basic vulnerability assessment using OWASP ZAP
-
-The objective was to understand how these security controls work together and identify areas for improvement during development.
-
----
-
-# 📚 Lessons Learned
-
-Developing this project significantly improved my understanding of secure web application development.
-
-Some of the key lessons learned include:
-
-* Authentication is more than simply implementing a login page.
-* Authorization should always be separated from authentication.
-* Session management plays a critical role in application security.
-* Secure software should be designed with security considerations from the beginning rather than adding them after development.
-* Security testing is an important part of the software development lifecycle.
-
-This project also reinforced the importance of understanding how different security mechanisms work together to reduce common web application risks.
-
----
-
-# 🚧 Project Scope
-
-This project was developed primarily for educational purposes as part of an Information Security course.
-
-The implementation focuses on practicing and understanding secure software development concepts rather than claiming production-level security.
-
-Future improvements could include:
-
-* Multi-Factor Authentication (MFA)
-* Rate Limiting
-* Account Lockout Policies
-* Content Security Policy (CSP)
-* Audit Logging
-* Automated Security Testing
-* Security Monitoring
-* Refresh Token Revocation Lists
-
----
-
-# 📌 Current Status
-
-🎓 **Information Security Course Project**
-
-SafeTrip Explorer PH demonstrates the practical application of modern authentication, authorization, secure session management, and web security concepts within a full-stack web application developed for academic and learning purposes.
+Built for learning, not production. It has not been independently audited.
+Not implemented: MFA, account lockout, audit logging, refresh token revocation lists.
