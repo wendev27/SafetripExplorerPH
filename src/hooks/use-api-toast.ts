@@ -31,10 +31,9 @@ export function useApiToast() {
       }
       
       return result;
-    } catch (error: any) {
-      const message = options.errorMessage || 
-        error?.message || 
-        "An error occurred";
+    } catch (error: unknown) {
+      const message = options.errorMessage ||
+        (error instanceof Error ? error.message : "An error occurred");
       
       addToast({
         message,

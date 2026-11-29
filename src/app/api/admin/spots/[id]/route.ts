@@ -3,9 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import TouristSpot from "@/services/models/TouristSpot";
 import connectDB from "@/lib/db";
-import { requireAdmin } from "@/lib/authz";
 import { z } from "zod";
-import mongoose from "mongoose";
 
 // SECURITY: Schema for updating spot data
 const updateSpotSchema = z.object({

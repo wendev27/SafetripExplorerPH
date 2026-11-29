@@ -19,7 +19,7 @@ export const uploadRouter = {
       maxFileCount: 1,
     },
   })
-    .middleware(async ({ req }) => {
+    .middleware(async () => {
       const session = await getServerSession(authOptions);
       if (!session?.user) {
         throw new UploadThingError("Unauthorized");
@@ -43,7 +43,7 @@ export const uploadRouter = {
       maxFileCount: 5,
     },
   })
-    .middleware(async ({ req }) => {
+    .middleware(async () => {
       const session = await getServerSession(authOptions);
 
       // SECURITY: Only admins can upload spot images

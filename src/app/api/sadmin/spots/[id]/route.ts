@@ -54,7 +54,11 @@ export async function PATCH(
       );
     }
 
-    const updateData: any = {
+    const updateData: {
+      status: "approved" | "rejected";
+      reviewedBy: string;
+      reviewNotes: string;
+    } = {
       status: action === "approve" ? "approved" : "rejected",
       reviewedBy: session!.user.id, // Store as string
       reviewNotes: reviewNotes || "",

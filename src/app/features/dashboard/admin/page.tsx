@@ -1,8 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { CalendarDays, Edit3, Eye, MapPin, Plus, Power, Store } from "lucide-react";
+import { useApiToast } from "@/hooks/use-api-toast";
+import { Badge, StatusBadge } from "@/components/ui/badge";
+import { Button, ButtonLink } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ImageWithFallback } from "@/components/ui/image-with-fallback";
+import { Select } from "@/components/ui/field";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface Spot {
   _id: string;
@@ -12,601 +23,111 @@ interface Spot {
   category: string;
   price: number;
   images: string[];
-  amenities: string[];
   status: "pending" | "approved" | "rejected";
   isActive: boolean;
   createdAt: string;
 }
 
-// 🔧 FIX: use primitive `number`, not `Number`
-interface Loyalty {
-  userId: string;
-  points: number;
-}
-
 interface Booking {
   _id: string;
   status: "pending" | "accepted" | "rejected" | "completed";
-  paymentMethod: "gcash" | "credit_card" | "cash";
-  paymentDetails?: {
-    gcashNumber?: string;
-    cardNumber?: string;
-    cardholderName?: string;
-  };
-  userId: {
-    _id: string;
-    name: string;
-    email: string;
-  };
-  spotId: {
-    _id: string;
-    title: string;
-    location: string;
-    price: number;
-  };
+  paymentMethod?: string;
+  userId?: { name?: string; email?: string };
+  spotId?: { title?: string; location?: string; price?: number };
   createdAt: string;
 }
 
 type TabType = "spots" | "bookings";
 
 export default function AdminDashboard() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
+  const { apiCall } = useApiToast();
   const [activeTab, setActiveTab] = useState<TabType>("spots");
   const [spots, setSpots] = useState<Spot[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  // ⭐ ADDED: sorting state
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [bookingSort, setBookingSort] = useState("newest");
+  const [toggleTarget, setToggleTarget] = useState<Spot | null>(null);
 
   useEffect(() => {
-    // 🔒 SECURITY: Check if user is logged in
-    if (session === null) {
-      router.push("/");
+    if (status === "unauthenticated") {
+      router.replace("/auth/login");
       return;
     }
-
-    // 🔒 SECURITY: Check if user has admin role
-    if (session?.user?.userRole !== "admin") {
-      console.error(
-        "🚨 SECURITY: Non-admin user attempted to access admin dashboard",
-      );
-      router.push("/auth/login");
+    if (status === "authenticated" && session?.user?.userRole !== "admin") {
+      router.replace("/");
       return;
     }
+    if (status !== "authenticated") return;
 
-    // ✅ Only proceed if user is authenticated and has admin role
-    if (session?.user && session.user.userRole === "admin") {
-      if (activeTab === "spots") {
-        fetchSpots();
-      } else if (activeTab === "bookings") {
-        fetchBookings();
+    let active = true;
+    async function loadTab() {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch(activeTab === "spots" ? "/api/admin/spots/my-spots" : "/api/admin/bookings");
+        const payload = await response.json();
+        if (!response.ok || !payload.success) throw new Error(payload.message || "Unable to load workspace data.");
+        if (active) {
+          if (activeTab === "spots") setSpots(payload.data || []);
+          else setBookings(payload.data || []);
+        }
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load workspace data.");
+      } finally {
+        if (active) setLoading(false);
       }
     }
-  }, [session, activeTab]);
+    loadTab();
+    return () => { active = false; };
+  }, [activeTab, router, session?.user?.userRole, status]);
 
-  const fetchSpots = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch("/api/admin/spots/my-spots");
-      const data = await response.json();
-      if (data.success) {
-        setSpots(data.data);
-      }
-    } catch (error) {
-      console.error("Error fetching spots:", error);
-    } finally {
-      setLoading(false);
-    }
+  const toggleSpot = async () => {
+    if (!toggleTarget) return;
+    const spot = toggleTarget;
+    setToggleTarget(null);
+    const result = await apiCall(
+      async () => {
+        const response = await fetch(`/api/admin/spots/${spot._id}`, { method: "DELETE" });
+        const payload = await response.json();
+        if (!response.ok || !payload.success) throw new Error(payload.message || "Unable to update spot status.");
+        return payload;
+      },
+      { successMessage: `Spot ${spot.isActive ? "disabled" : "enabled"}.`, errorMessage: "Unable to update spot status." },
+    );
+    if (result) setSpots((current) => current.map((item) => item._id === spot._id ? { ...item, isActive: !spot.isActive } : item));
   };
 
-  const fetchBookings = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch("/api/admin/bookings");
-      const data = await response.json();
-      if (data.success) {
-        setBookings(data.data);
-      }
-    } catch (error) {
-      console.error("Error fetching bookings:", error);
-    } finally {
-      setLoading(false);
-    }
+  const updateBookingStatus = async (bookingId: string, nextStatus: Booking["status"]) => {
+    const result = await apiCall(
+      async () => {
+        const response = await fetch(`/api/admin/bookings/${bookingId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: nextStatus }) });
+        const payload = await response.json();
+        if (!response.ok || !payload.success) throw new Error(payload.message || "Unable to update booking.");
+        return payload;
+      },
+      { successMessage: "Booking status updated.", errorMessage: "Unable to update booking status." },
+    );
+    if (result) setBookings((current) => current.map((booking) => booking._id === bookingId ? { ...booking, status: nextStatus } : booking));
   };
 
-  const handleToggleSpotStatus = async (
-    spotId: string,
-    isCurrentlyActive: boolean,
-  ) => {
-    const targetSpot = spots.find((s) => s._id === spotId);
-    if (targetSpot && targetSpot.status !== "approved") {
-      alert(
-        "You can only enable/disable spots that are approved by the super admin.",
-      );
-      return;
-    }
-    const action = isCurrentlyActive ? "disable" : "enable";
-    if (
-      !confirm(
-        `Are you sure you want to ${action} this spot? ${
-          isCurrentlyActive
-            ? "It will no longer be visible to users."
-            : "It will become visible to users again."
-        }`,
-      )
-    )
-      return;
+  const sortedBookings = useMemo(() => [...bookings].sort((a, b) => bookingSort === "oldest" ? new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() : bookingSort === "status" ? a.status.localeCompare(b.status) : new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()), [bookingSort, bookings]);
 
-    try {
-      const response = await fetch(`/api/admin/spots/${spotId}`, {
-        // method: "DELETE", // Using DELETE method but for toggling status
-        // 🔧 SUGGESTION: use PATCH instead of DELETE for toggle
-        method: "PATCH",
-      });
-
-      if (response.ok) {
-        alert(`Spot ${action}d successfully!`);
-        // Update the spot's isActive status in the local state
-        setSpots(
-          spots.map((spot) =>
-            spot._id === spotId
-              ? { ...spot, isActive: !isCurrentlyActive }
-              : spot,
-          ),
-        );
-      } else {
-        alert(`Failed to ${action} spot`);
-      }
-    } catch (error) {
-      console.error("Toggle error:", error);
-      alert(`Error ${action === "disable" ? "disabling" : "enabling"} spot`);
-    }
-  };
-
-  const updateBookingStatus = async (bookingId: string, newStatus: string) => {
-    try {
-      const response = await fetch(`/api/admin/bookings/${bookingId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
-      });
-
-      if (response.ok) {
-        alert(`Booking ${newStatus} successfully!`);
-        fetchBookings();
-      } else {
-        alert("Failed to update booking status");
-      }
-    } catch (error) {
-      console.error("Error updating booking:", error);
-      alert("Error updating booking");
-    }
-  };
-
-  const addPointsForCompletedBooking = async (
-    userId: string,
-    points: number,
-  ) => {
-    try {
-      // 🔧 FIX: use template string with backticks
-      const response = await fetch(`/api/admin/loyalty/${userId}`, {
-        method: "PUT",
-      });
-    } catch (error) {
-      console.error("Error adding points for complete booking", error);
-      alert("Error for loyalty points");
-    }
-  };
-
-  const tabs = [
-    { id: "spots" as TabType, label: "My Spots", icon: "🏖️" },
-    { id: "bookings" as TabType, label: "Booking Requests", icon: "📅" },
-  ];
-
-  // ⭐ ADDED: sorting logic
-  const sortedBookings = [...bookings].sort((a, b) => {
-    if (bookingSort === "newest") {
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-    }
-    if (bookingSort === "oldest") {
-      return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-    }
-    if (bookingSort === "status") {
-      const order = ["pending", "accepted", "rejected", "completed"];
-      return order.indexOf(a.status) - order.indexOf(b.status);
-    }
-    return 0;
-  });
+  if (status === "loading" || loading) return <main className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8"><Skeleton className="h-12 w-72" /><Skeleton className="mt-8 h-32 w-full" /><Skeleton className="mt-8 h-96 w-full" /></main>;
 
   return (
-    <div className="flex min-h-screen">
-      {/* SIDEBAR */}
-      <aside className="w-64 bg-white border-r shadow-sm p-6">
-        <h2 className="text-xl font-bold mb-6">Admin</h2>
+    <main className="bg-surface-muted">
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+        <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end"><div><p className="text-sm font-bold uppercase tracking-[0.18em] text-brand-600">Partner workspace</p><h1 className="mt-3 text-3xl font-bold tracking-tight text-ink sm:text-4xl">Manage your SafeTrip presence.</h1><p className="mt-3 text-ink-muted">Review your spots and respond to traveler applications.</p></div><ButtonLink href="/features/spots/admin" variant="secondary"><Plus className="h-4 w-4" aria-hidden="true" /> Add a spot</ButtonLink></div>
+        {error && <div className="mt-6 rounded-xl border border-danger-100 bg-danger-50 px-4 py-3 text-sm text-danger-700" role="alert">{error}</div>}
+        <div className="mt-8 grid gap-4 sm:grid-cols-3"><Card className="p-5"><div className="flex items-center justify-between"><p className="text-sm text-ink-muted">My spots</p><Store className="h-5 w-5 text-brand-600" aria-hidden="true" /></div><p className="mt-3 text-3xl font-bold text-ink">{spots.length}</p></Card><Card className="p-5"><div className="flex items-center justify-between"><p className="text-sm text-ink-muted">Booking requests</p><CalendarDays className="h-5 w-5 text-brand-600" aria-hidden="true" /></div><p className="mt-3 text-3xl font-bold text-ink">{bookings.length}</p></Card><Card className="p-5"><div className="flex items-center justify-between"><p className="text-sm text-ink-muted">Pending review</p><span className="h-2.5 w-2.5 rounded-full bg-sun-400" aria-hidden="true" /></div><p className="mt-3 text-3xl font-bold text-ink">{spots.filter((spot) => spot.status === "pending").length}</p></Card></div>
+        <div className="mt-10 border-b border-border"><div className="flex gap-6" role="tablist" aria-label="Partner workspace sections"><button type="button" role="tab" aria-selected={activeTab === "spots"} onClick={() => setActiveTab("spots")} className={`border-b-2 px-1 pb-3 text-sm font-semibold ${activeTab === "spots" ? "border-brand-600 text-brand-700" : "border-transparent text-ink-muted hover:text-ink"}`}>My spots</button><button type="button" role="tab" aria-selected={activeTab === "bookings"} onClick={() => setActiveTab("bookings")} className={`border-b-2 px-1 pb-3 text-sm font-semibold ${activeTab === "bookings" ? "border-brand-600 text-brand-700" : "border-transparent text-ink-muted hover:text-ink"}`}>Booking requests</button></div></div>
 
-        <nav className="space-y-2">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`w-full flex items-center gap-3 px-4 py-2 rounded text-left transition 
-              ${
-                activeTab === tab.id
-                  ? "bg-blue-600 text-white shadow"
-                  : "text-gray-700 hover:bg-gray-100"
-              }`}
-            >
-              <span>{tab.icon}</span>
-              {tab.label}
-            </button>
-          ))}
-        </nav>
-      </aside>
-
-      {/* MAIN CONTENT */}
-      <div className="flex-1 p-10 bg-gray-50">
-        {/* HEADER */}
-        <div className="bg-white rounded-lg shadow p-6 mb-6">
-          <div className="text-center">
-            <h1 className="text-3xl font-bold">
-              Admin Dashboard – {session?.user?.name}
-            </h1>
-            <p className="mt-4 text-gray-600">
-              Manage your tourist spots and handle booking requests.
-            </p>
-          </div>
-        </div>
-
-        {/* TAB CONTENT */}
-        <div className="mt-6">
-          {activeTab === "spots" && (
-            <>
-              {/* ---- INSERT YOUR SPOTS TAB CODE HERE ---- */}
-              {/* Your original spots JSX */}
-              <div>
-                {/* Quick Actions */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-                  <div className="bg-blue-50 p-6 rounded-lg border border-blue-200">
-                    <h3 className="text-xl font-semibold text-blue-800 mb-2">
-                      Add New Spot
-                    </h3>
-                    <p className="text-blue-600 mb-4">
-                      Create a new tourist spot for users to discover.
-                    </p>
-                    <a
-                      href="/features/spots/admin"
-                      className="inline-block px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition"
-                    >
-                      Add Spot
-                    </a>
-                  </div>
-
-                  {/* Commented code preserved */}
-                  {/* <div className="bg-green-50 p-6 rounded-lg border border-green-200">
-                  ...
-                </div> */}
-                </div>
-
-                {/* My Created Spots */}
-                <div className="mt-12">
-                  <h2 className="text-2xl font-semibold mb-6">
-                    My Created Spots ({spots.length})
-                  </h2>
-
-                  {loading ? (
-                    <p className="text-gray-600">Loading your spots...</p>
-                  ) : spots.length === 0 ? (
-                    <div className="bg-gray-50 p-8 rounded-lg text-center">
-                      <p className="text-gray-600 mb-4">
-                        You haven't created any spots yet.
-                      </p>
-                      <a
-                        href="/features/spots/admin"
-                        className="px-6 py-3 bg-purple-600 text-white rounded hover:bg-purple-700"
-                      >
-                        Create Your First Spot
-                      </a>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {spots.map((spot) => (
-                        <div
-                          key={spot._id}
-                          // className={`bg-white rounded-xl shadow hover:shadow-xl transition overflow-hidden border ${
-                          //   !spot.isActive ? "opacity-60 border-red-200" : ""
-                          // }`}
-                          // 🔧 FIX: removed opacity-60 (causes blur)
-                          className={`bg-white rounded-xl shadow hover:shadow-xl transition overflow-hidden border ${
-                            !spot.isActive ? "border-red-200" : ""
-                          }`}
-                        >
-                          <img
-                            src={spot.images?.[0] || "/placeholder-image.jpg"}
-                            alt={spot.title}
-                            className="w-full h-48 object-cover"
-                          />
-
-                          <div className="p-4">
-                            <div className="flex justify-between items-start mb-2">
-                              <h3
-                                className={`text-xl font-semibold ${
-                                  !spot.isActive ? "text-gray-500" : ""
-                                }`}
-                              >
-                                {spot.title}
-                              </h3>
-                              <div className="flex gap-2">
-                                <span
-                                  className={`text-xs px-2 py-1 rounded ${
-                                    spot.status === "approved"
-                                      ? "bg-green-100 text-green-600"
-                                      : spot.status === "rejected"
-                                        ? "bg-red-100 text-red-600"
-                                        : "bg-yellow-100 text-yellow-700"
-                                  }`}
-                                >
-                                  {spot.status}
-                                </span>
-                                <span
-                                  className={`text-xs px-2 py-1 rounded ${
-                                    spot.isActive
-                                      ? "bg-green-100 text-green-600"
-                                      : "bg-red-100 text-red-600"
-                                  }`}
-                                >
-                                  {spot.isActive ? "Active" : "Disabled"}
-                                </span>
-                                <span className="bg-blue-100 text-blue-600 text-xs px-2 py-1 rounded">
-                                  {spot.category}
-                                </span>
-                              </div>
-                            </div>
-
-                            <p className="text-gray-500 text-sm mb-2">
-                              {spot.location}
-                            </p>
-
-                            <p className="text-gray-700 text-sm line-clamp-3 mb-3">
-                              {spot.description}
-                            </p>
-
-                            <p className="text-lg font-bold text-green-600 mb-3">
-                              ₱{spot.price.toLocaleString()}
-                            </p>
-
-                            <p className="text-gray-500 text-xs mb-4">
-                              Created:{" "}
-                              {new Date(spot.createdAt).toLocaleDateString()}
-                            </p>
-
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() =>
-                                  router.push(
-                                    `/features/spots/user/check-spot/${spot._id}`,
-                                  )
-                                }
-                                className="flex-1 bg-blue-600 text-white py-2 rounded hover:bg-blue-700 transition text-sm"
-                              >
-                                View Details
-                              </button>
-                              <button
-                                onClick={() =>
-                                  router.push(
-                                    `/features/spots/admin/edit/${spot._id}`,
-                                  )
-                                }
-                                disabled={spot.status !== "approved"}
-                                className={`px-3 py-2 rounded transition text-sm text-white ${
-                                  spot.status === "approved"
-                                    ? "bg-yellow-600 hover:bg-yellow-700"
-                                    : "bg-gray-300 cursor-not-allowed"
-                                }`}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                onClick={() =>
-                                  handleToggleSpotStatus(
-                                    spot._id,
-                                    spot.isActive,
-                                  )
-                                }
-                                disabled={spot.status !== "approved"}
-                                className={`px-3 py-2 text-white rounded hover:opacity-80 transition text-sm ${
-                                  spot.status !== "approved"
-                                    ? "bg-gray-300 cursor-not-allowed"
-                                    : spot.isActive
-                                      ? "bg-red-600 hover:bg-red-700"
-                                      : "bg-green-600 hover:bg-green-700"
-                                }`}
-                              >
-                                {spot.isActive ? "Disable" : "Enable"}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-
-          {activeTab === "bookings" && (
-            <>
-              {/* ---- INSERT YOUR BOOKINGS TAB CODE HERE ---- */}
-              {/* Your original bookings JSX */}
-              <div className="bg-white rounded-lg shadow">
-                <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
-                  <div>
-                    <h2 className="text-lg font-medium text-gray-900">
-                      Booking Requests
-                    </h2>
-                    <p className="text-sm text-gray-500">
-                      Manage bookings for your tourist spots
-                    </p>
-                  </div>
-
-                  {/* ⭐ ADDED: Sorting dropdown */}
-                  <select
-                    className="border px-3 py-2 rounded text-sm"
-                    value={bookingSort}
-                    onChange={(e) => setBookingSort(e.target.value)}
-                  >
-                    <option value="newest">Newest First</option>
-                    <option value="oldest">Oldest First</option>
-                    <option value="status">Sort by Status</option>
-                  </select>
-                </div>
-
-                <div className="overflow-x-auto">
-                  {loading ? (
-                    <div className="p-6 text-center">Loading bookings...</div>
-                  ) : sortedBookings.length === 0 ? (
-                    <div className="p-6 text-center text-gray-500">
-                      No booking requests at the moment.
-                    </div>
-                  ) : (
-                    <table className="min-w-full divide-y divide-gray-200">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Applicant
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Spot
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Applied Date
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Payment Method
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Status
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Actions
-                          </th>
-                        </tr>
-                      </thead>
-
-                      <tbody className="bg-white divide-y divide-gray-200">
-                        {sortedBookings.map((booking) => (
-                          <tr key={booking._id}>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <div className="text-sm font-medium text-gray-900">
-                                {booking.userId?.name}
-                              </div>
-                              <div className="text-sm text-gray-500">
-                                {booking.userId?.email}
-                              </div>
-                            </td>
-
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <div className="text-sm font-medium text-gray-900">
-                                {booking.spotId?.title}
-                              </div>
-                              <div className="text-sm text-gray-500">
-                                {booking.spotId?.location}
-                              </div>
-                            </td>
-
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                              {new Date(booking.createdAt).toLocaleDateString()}
-                            </td>
-
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <span
-                                className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                                  booking.paymentMethod === "gcash"
-                                    ? "bg-blue-100 text-blue-800"
-                                    : booking.paymentMethod === "credit_card"
-                                      ? "bg-green-100 text-green-800"
-                                      : "bg-yellow-100 text-yellow-800"
-                                }`}
-                              >
-                                {booking.paymentMethod === "gcash"
-                                  ? "📱 GCash"
-                                  : booking.paymentMethod === "credit_card"
-                                    ? "💳 Card"
-                                    : "💵 Cash"}
-                              </span>
-                            </td>
-
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <span
-                                className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                                  booking.status === "accepted"
-                                    ? "bg-green-100 text-green-800"
-                                    : booking.status === "rejected"
-                                      ? "bg-red-100 text-red-800"
-                                      : booking.status === "completed"
-                                        ? "bg-blue-100 text-blue-800"
-                                        : "bg-yellow-100 text-yellow-800"
-                                }`}
-                              >
-                                {booking.status}
-                              </span>
-                            </td>
-
-                            <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
-                              {booking.status === "pending" && (
-                                <>
-                                  <button
-                                    onClick={() =>
-                                      updateBookingStatus(
-                                        booking._id,
-                                        "accepted",
-                                      )
-                                    }
-                                    className="text-green-600 hover:text-green-900"
-                                  >
-                                    Accept
-                                  </button>
-                                  <button
-                                    onClick={() =>
-                                      updateBookingStatus(
-                                        booking._id,
-                                        "rejected",
-                                      )
-                                    }
-                                    className="text-red-600 hover:text-red-900"
-                                  >
-                                    Reject
-                                  </button>
-                                </>
-                              )}
-
-                              {booking.status === "accepted" && (
-                                <button
-                                  onClick={() =>
-                                    updateBookingStatus(
-                                      booking._id,
-                                      "completed",
-                                    )
-                                  }
-                                  className="text-blue-600 hover:text-blue-900"
-                                >
-                                  Mark Complete
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-        </div>
+        {activeTab === "spots" ? <section className="mt-8" aria-labelledby="spots-title"><div className="flex items-end justify-between"><div><p className="text-sm font-bold uppercase tracking-[0.15em] text-brand-600">Your listings</p><h2 id="spots-title" className="mt-2 text-2xl font-bold text-ink">My spots</h2></div></div>{spots.length === 0 ? <div className="mt-6"><EmptyState title="No spots yet" description="Add your first destination listing to begin building your presence." action={<ButtonLink href="/features/spots/admin">Create a spot</ButtonLink>} icon={<Store className="h-8 w-8" aria-hidden="true" />} /></div> : <div className="mt-6 grid gap-6 md:grid-cols-2 lg:grid-cols-3">{spots.map((spot) => <Card key={spot._id} className="overflow-hidden"><ImageWithFallback src={spot.images?.[0]} alt={spot.title} className="h-48 w-full" /><div className="p-5"><div className="flex items-start justify-between gap-3"><h3 className="text-lg font-bold text-ink">{spot.title}</h3><StatusBadge status={spot.status} /></div><p className="mt-2 flex items-center gap-1.5 text-sm text-ink-muted"><MapPin className="h-4 w-4 text-brand-600" aria-hidden="true" />{spot.location}</p><div className="mt-3 flex flex-wrap gap-2"><Badge tone="brand">{spot.category}</Badge><Badge tone={spot.isActive ? "success" : "danger"}>{spot.isActive ? "Active" : "Disabled"}</Badge></div><p className="mt-4 line-clamp-2 text-sm leading-6 text-ink-muted">{spot.description}</p><p className="mt-4 text-lg font-bold text-brand-700">₱{spot.price.toLocaleString()}</p><div className="mt-5 grid grid-cols-3 gap-2"><Link href={`/features/spots/user/check-spot/${spot._id}`} className="flex min-h-10 items-center justify-center rounded-lg bg-surface-muted text-xs font-semibold text-ink hover:bg-brand-50"><Eye className="mr-1 h-3.5 w-3.5" aria-hidden="true" />View</Link><Link href={`/features/spots/admin/edit/${spot._id}`} className="flex min-h-10 items-center justify-center rounded-lg bg-surface-muted text-xs font-semibold text-ink hover:bg-brand-50"><Edit3 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />Edit</Link><Button variant={spot.isActive ? "danger" : "outline"} size="sm" onClick={() => setToggleTarget(spot)} disabled={spot.status !== "approved"}><Power className="h-3.5 w-3.5" aria-hidden="true" />{spot.isActive ? "Off" : "On"}</Button></div></div></Card>)}</div>}</section> : <section className="mt-8" aria-labelledby="bookings-title"><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-sm font-bold uppercase tracking-[0.15em] text-brand-600">Traveler activity</p><h2 id="bookings-title" className="mt-2 text-2xl font-bold text-ink">Booking requests</h2></div><label className="text-sm text-ink-muted">Sort by<select value={bookingSort} onChange={(event) => setBookingSort(event.target.value)} className="ml-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-ink"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="status">Status</option></select></label></div>{sortedBookings.length === 0 ? <div className="mt-6"><EmptyState title="No booking requests" description="New applications for your approved spots will appear here." icon={<CalendarDays className="h-8 w-8" aria-hidden="true" />} /></div> : <Card className="mt-6 overflow-hidden"><div className="overflow-x-auto"><table className="min-w-[760px] w-full text-left text-sm"><thead className="bg-surface-muted text-xs uppercase tracking-wider text-ink-muted"><tr><th className="px-5 py-4 font-semibold">Traveler</th><th className="px-5 py-4 font-semibold">Spot</th><th className="px-5 py-4 font-semibold">Applied</th><th className="px-5 py-4 font-semibold">Status</th><th className="px-5 py-4 font-semibold">Update</th></tr></thead><tbody className="divide-y divide-border">{sortedBookings.map((booking) => <tr key={booking._id} className="align-top"><td className="px-5 py-4"><p className="font-semibold text-ink">{booking.userId?.name || "Traveler"}</p><p className="mt-1 text-xs text-ink-muted">{booking.userId?.email || "—"}</p></td><td className="px-5 py-4"><p className="font-semibold text-ink">{booking.spotId?.title || "Unavailable"}</p><p className="mt-1 text-xs text-ink-muted">{booking.spotId?.location || "—"}</p></td><td className="px-5 py-4 text-ink-muted">{new Date(booking.createdAt).toLocaleDateString()}</td><td className="px-5 py-4"><StatusBadge status={booking.status} /></td><td className="px-5 py-4"><Select aria-label={`Update status for ${booking.userId?.name || "booking"}`} value={booking.status} onChange={(event) => updateBookingStatus(booking._id, event.target.value as Booking["status"])} className="min-h-9 w-36 py-1.5 text-xs"><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option><option value="completed">Completed</option></Select></td></tr>)}</tbody></table></div></Card>}</section>}
       </div>
-    </div>
+      <ConfirmDialog open={Boolean(toggleTarget)} title={`${toggleTarget?.isActive ? "Disable" : "Enable"} this spot?`} description={toggleTarget?.isActive ? "Travelers will no longer see this spot as available." : "This spot will become visible to travelers again."} confirmLabel={toggleTarget?.isActive ? "Disable spot" : "Enable spot"} destructive={Boolean(toggleTarget?.isActive)} onCancel={() => setToggleTarget(null)} onConfirm={toggleSpot} />
+    </main>
   );
 }

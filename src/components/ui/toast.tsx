@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 interface Toast {
   id: string;
@@ -29,22 +29,36 @@ export function useToast() {
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const nextId = useRef(0);
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const removeToast = (id: string) => {
+    const timer = timers.current.get(id);
+    if (timer) clearTimeout(timer);
+    timers.current.delete(id);
+    setToasts((prev) => prev.filter((toast) => toast.id !== id));
+  };
 
   const addToast = (toast: Omit<Toast, "id">) => {
-    const id = Math.random().toString(36).substr(2, 9);
+    nextId.current += 1;
+    const id = `toast-${nextId.current}`;
     const newToast = { ...toast, id, duration: toast.duration || 3000 };
 
     setToasts((prev) => [...prev, newToast]);
 
-    // Auto remove after duration
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       removeToast(id);
     }, newToast.duration);
+    timers.current.set(id, timer);
   };
 
-  const removeToast = (id: string) => {
-    setToasts((prev) => prev.filter((toast) => toast.id !== id));
-  };
+  useEffect(() => {
+    const activeTimers = timers.current;
+    return () => {
+      activeTimers.forEach((timer) => clearTimeout(timer));
+      activeTimers.clear();
+    };
+  }, []);
 
   return (
     <ToastContext.Provider value={{ toasts, addToast, removeToast }}>
@@ -58,26 +72,29 @@ function ToastContainer() {
   const { toasts, removeToast } = useToast();
 
   return (
-    <div className="fixed top-4 right-4 z-50 space-y-2">
+    <div className="fixed right-4 top-4 z-50 w-[min(24rem,calc(100vw-2rem))] space-y-2" aria-live="polite" aria-atomic="false">
       {toasts.map((toast) => (
         <div
           key={toast.id}
+          role={toast.type === "error" ? "alert" : "status"}
           className={`
-            px-6 py-3 rounded-lg shadow-lg transform transition-all duration-300 ease-in-out
+            rounded-xl border border-white/20 px-4 py-3 shadow-lg transition-all duration-300 ease-in-out
             ${
               toast.type === "success"
-                ? "bg-green-500 text-white"
+                ? "bg-success-700 text-white"
                 : toast.type === "error"
-                  ? "bg-red-500 text-white"
-                  : "bg-blue-500 text-white"
+                  ? "bg-danger-700 text-white"
+                  : "bg-brand-800 text-white"
             }
           `}
         >
-          <div className="flex items-center justify-between">
-            <span>{toast.message}</span>
+          <div className="flex items-start justify-between gap-3">
+            <span className="text-sm leading-5">{toast.message}</span>
             <button
               onClick={() => removeToast(toast.id)}
-              className="ml-4 text-white hover:text-gray-200"
+              type="button"
+              aria-label="Dismiss notification"
+              className="rounded-md px-1 text-lg leading-none text-white/80 hover:bg-white/10 hover:text-white"
             >
               ×
             </button>

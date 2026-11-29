@@ -29,7 +29,7 @@ export function ensureRole(session: Session | null, allowedRoles: AppRole[]) {
   const base = ensureAuthenticated(session);
   if (base) return base;
 
-  const role = (session!.user as any).userRole as AppRole | undefined;
+  const role = (session!.user as Session["user"] & { userRole?: AppRole }).userRole;
 
   if (!role || !allowedRoles.includes(role)) {
     return NextResponse.json(

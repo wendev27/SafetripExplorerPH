@@ -4,7 +4,6 @@ import { z } from "zod";
 import mongoose from "mongoose";
 import { authOptions } from "../../../auth/[...nextauth]/route";
 import UserApplication from "@/services/models/UserApplication";
-import TouristSpot from "@/services/models/TouristSpot";
 import connectDB from "@/lib/db";
 import { ensureRole } from "@/lib/authz";
 import { logApiError, internalError } from "@/lib/api-errors";
