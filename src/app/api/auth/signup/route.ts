@@ -15,13 +15,6 @@ const signupSchema = z.object({
 const BCRYPT_SALT_ROUNDS = Number(process.env.BCRYPT_SALT_ROUNDS ?? "12");
 
 export async function POST(req: Request) {
-  // SECURITY: Add CORS headers for Postman compatibility
-  const headers = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-  };
-
   try {
     await connectDB();
 
@@ -39,7 +32,7 @@ export async function POST(req: Request) {
             message: err.message,
           })),
         },
-        { status: 400, headers },
+        { status: 400 },
       );
     }
 
@@ -50,7 +43,7 @@ export async function POST(req: Request) {
     if (existingUser) {
       return NextResponse.json(
         { message: "Unable to create account" },
-        { status: 400, headers },
+        { status: 400 },
       );
     }
 
@@ -68,32 +61,26 @@ export async function POST(req: Request) {
 
       return NextResponse.json(
         { message: "User created successfully" },
-        { status: 201, headers },
+        { status: 201 },
       );
     } catch (dbError: unknown) {
       console.error(" Database creation error:", dbError);
       return NextResponse.json(
         { message: "Failed to create user in database" },
-        { status: 500, headers },
+        { status: 500 },
       );
     }
   } catch (err: unknown) {
     console.error(" Critical signup error:", err);
     return NextResponse.json(
       { message: "Internal server error" },
-      { status: 500, headers },
+      { status: 500 },
     );
   }
 }
 
-// SECURITY: Handle CORS preflight requests
+// Keep OPTIONS explicit for clients that probe the route, without enabling
+// cross-origin access to account creation.
 export async function OPTIONS() {
-  return new NextResponse(null, {
-    status: 200,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-    },
-  });
+  return new NextResponse(null, { status: 204 });
 }

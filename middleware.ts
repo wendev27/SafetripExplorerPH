@@ -47,17 +47,39 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // SECURITY: Apply security headers and CSRF protection only for authenticated users
-  const response = NextResponse.next();
+  const isApiRoute = pathname.startsWith("/api");
+  const isNextAuthRoute = pathname.startsWith("/api/auth");
 
-  // SECURITY: Standard hardening headers.
-  response.headers.set("X-Frame-Options", "DENY");
-  response.headers.set("X-Content-Type-Options", "nosniff");
-  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  response.headers.set(
-    "Strict-Transport-Security",
-    "max-age=63072000; includeSubDomains; preload",
-  );
+  // SECURITY: Use a per-request nonce for Next.js inline runtime scripts and
+  // styles instead of allowing arbitrary inline code or eval-like execution.
+  const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+  const cspHeader = [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    `style-src 'self' 'nonce-${nonce}'`,
+    "img-src 'self' data: blob: https://images.unsplash.com https://upload.wikimedia.org https://*.fbcdn.net https://*.ufs.sh https://utfs.io",
+    "media-src 'self'",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "upgrade-insecure-requests",
+  ].join("; ");
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  const response = NextResponse.next({
+    request: { headers: requestHeaders },
+  });
+  response.headers.set("Content-Security-Policy", cspHeader);
+
+  // User-specific API and authenticated page responses must not be stored or
+  // replayed from a shared browser/CDN cache.
+  if (isApiRoute || (isAuthenticated && !isPublicRoute(pathname))) {
+    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("Vary", "Cookie");
+  }
 
   // SECURITY: CSRF protection for custom API routes.
   const method = request.method.toUpperCase();
@@ -66,9 +88,6 @@ export async function middleware(request: NextRequest) {
     method === "PUT" ||
     method === "PATCH" ||
     method === "DELETE";
-
-  const isApiRoute = pathname.startsWith("/api");
-  const isNextAuthRoute = pathname.startsWith("/api/auth");
 
   if (isApiRoute && !isNextAuthRoute && isMutatingMethod) {
     const origin = request.headers.get("origin");

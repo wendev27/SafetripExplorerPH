@@ -78,3 +78,20 @@ test("review creation awards points only in the trusted server workflow", () => 
   assert.match(reviewRoute, /\$inc: \{ points: 1 \}/);
   assert.doesNotMatch(reviewRoute, /increment/);
 });
+
+test("signup does not enable wildcard cross-origin access", () => {
+  const signupRoute = read("src/app/api/auth/signup/route.ts");
+
+  assert.doesNotMatch(signupRoute, /Access-Control-Allow-Origin/);
+  assert.match(signupRoute, /status: 204/);
+});
+
+test("security headers use nonce CSP and protect private responses from caching", () => {
+  const middleware = read("middleware.ts");
+
+  assert.match(middleware, /nonce = Buffer\.from\(crypto\.randomUUID\(\)\)/);
+  assert.match(middleware, /Content-Security-Policy/);
+  assert.doesNotMatch(middleware, /unsafe-inline|unsafe-eval/);
+  assert.match(middleware, /Cache-Control/);
+  assert.match(middleware, /private, no-store/);
+});
