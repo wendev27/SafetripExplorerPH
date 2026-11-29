@@ -55,3 +55,11 @@ test("active frontend pages do not call removed endpoint contracts", () => {
   assert.match(source, /\/api\/user\/apply-spot/);
   assert.match(source, /\/api\/admin\/spots\/create/);
 });
+
+test("anonymous pages can load public media assets", () => {
+  const middleware = read("middleware.ts");
+
+  assert.match(middleware, /function isPublicAsset/);
+  assert.match(middleware, /mp4\|png/);
+  assert.match(middleware, /!isPublicAsset\(pathname\)/);
+});

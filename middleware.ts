@@ -24,6 +24,13 @@ function isPublicRoute(pathname: string): boolean {
   );
 }
 
+// Public media and font assets must remain available to anonymous pages.
+// Keep this limited to static extensions so application and API routes remain
+// protected by the authentication check below.
+function isPublicAsset(pathname: string): boolean {
+  return /\.(?:avif|gif|ico|jpe?g|mp4|png|svg|webm|webp|woff2?)$/i.test(pathname);
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -35,7 +42,7 @@ export async function middleware(request: NextRequest) {
   const isAuthenticated = !!token;
 
   // Redirect unauthenticated users to login for protected routes
-  if (!isAuthenticated && !isPublicRoute(pathname)) {
+  if (!isAuthenticated && !isPublicRoute(pathname) && !isPublicAsset(pathname)) {
     const loginUrl = new URL("/auth/login", request.url);
     return NextResponse.redirect(loginUrl);
   }
