@@ -20,9 +20,9 @@ interface Review {
   rating: number;
   comment: string;
   createdAt: string;
-  userId: {
+  userId?: {
     name: string;
-  };
+  } | null;
 }
 
 interface ReviewsData {
@@ -202,10 +202,12 @@ export default function SpotPage() {
                     <div className="flex items-start justify-between mb-2">
                       <div className="flex items-center gap-2">
                         <div className="w-8 h-8 bg-blue-500 rounded-full flex items-center justify-center text-white text-sm font-bold">
-                          {review.userId.name.charAt(0).toUpperCase()}
+                          {(review.userId?.name?.trim() || "Anonymous").charAt(0).toUpperCase()}
                         </div>
                         <div>
-                          <div className="font-medium">{review.userId.name}</div>
+                          <div className="font-medium">
+                            {review.userId?.name?.trim() || "Anonymous"}
+                          </div>
                           <div className="text-sm text-gray-500">
                             {formatDate(review.createdAt)}
                           </div>

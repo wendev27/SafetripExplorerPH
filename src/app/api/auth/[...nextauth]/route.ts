@@ -3,6 +3,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { compare } from "bcryptjs";
 import connectDB from "@/lib/db";
 import UserModel from "@/services/models/User";
+import { refreshTokenRole } from "@/lib/auth-session";
 
 /**
  * Type augmentation (safe):
@@ -132,6 +133,17 @@ export const authOptions: AuthOptions = {
         if (user.id) token.id = user.id;
         if (user.role) token.role = user.role;
         if (user.userRole) token.userRole = user.userRole;
+      } else if (token.id) {
+        // SECURITY: Refresh authorization claims from the current database
+        // record so role changes take effect without waiting for JWT expiry.
+        await connectDB();
+        await refreshTokenRole(token, async (userId) => {
+          const currentUser = await UserModel.findById(userId)
+            .select("role")
+            .lean();
+
+          return currentUser?.role ?? null;
+        });
       }
       return token;
     },
@@ -144,8 +156,10 @@ export const authOptions: AuthOptions = {
         session.user.id = token.id ?? session.user.id ?? "";
         // keep the generic role (string) for compatibility
         if (token.role) session.user.role = token.role;
+        else delete session.user.role;
         // attach our strict role to session.user.userRole
         if (token.userRole) session.user.userRole = token.userRole;
+        else delete session.user.userRole;
       }
       return session;
     },
