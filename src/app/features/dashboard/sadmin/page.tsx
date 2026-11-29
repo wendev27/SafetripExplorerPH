@@ -1,597 +1,79 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { CalendarDays, Check, Map, Shield, Users, X } from "lucide-react";
+import { useApiToast } from "@/hooks/use-api-toast";
+import { Badge, StatusBadge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ImageWithFallback } from "@/components/ui/image-with-fallback";
+import { Select } from "@/components/ui/field";
+import { Skeleton } from "@/components/ui/skeleton";
 
-interface User {
-  _id: string;
-  name: string;
-  email: string;
-  userRole: "user" | "admin" | "superadmin";
-  createdAt: string;
-}
-
-interface Spot {
-  _id: string;
-  title: string;
-  description: string;
-  location: string;
-  category: string;
-  price: number;
-  images: string[];
-  ownerId: {
-    _id: string;
-    name: string;
-    email: string;
-    userRole: string;
-  } | null;
-  status: "pending" | "approved" | "rejected";
-  isActive: boolean;
-  reviewedBy?: { _id: string; name: string; email: string; userRole: string };
-  reviewNotes?: string;
-  createdAt: string;
-}
-
-interface Booking {
-  _id: string;
-  status: "pending" | "accepted" | "rejected";
-  userId: { _id: string; name: string; email: string; userRole: string } | null;
-  spotId: {
-    _id: string;
-    title: string;
-    location: string;
-    price: number;
-    ownerId: string;
-  } | null;
-  createdAt: string;
-}
-
-interface LogEntry {
-  id: string;
-  message: string;
-  type: "info" | "warning" | "error";
-  timestamp: string;
-}
-
-type TabType = "overview" | "users" | "spots" | "bookings" | "logs";
+type Tab = "overview" | "users" | "spots" | "bookings";
+type Role = "user" | "admin" | "superadmin";
+interface AdminUser { _id: string; name: string; email: string; userRole: Role; createdAt?: string; }
+interface AdminSpot { _id: string; title: string; location: string; category: string; price: number; images: string[]; status: "pending" | "approved" | "rejected"; isActive: boolean; ownerId?: { name?: string; email?: string }; createdAt: string; }
+interface AdminBooking { _id: string; status: string; createdAt: string; userId?: { name?: string; email?: string }; spotId?: { title?: string; location?: string }; }
 
 export default function SuperAdminDashboard() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
-
-  const [activeTab, setActiveTab] = useState<TabType>("overview");
-  const [users, setUsers] = useState<User[]>([]);
-  const [spots, setSpots] = useState<Spot[]>([]);
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const { apiCall } = useApiToast();
+  const [tab, setTab] = useState<Tab>("overview");
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [spots, setSpots] = useState<AdminSpot[]>([]);
+  const [bookings, setBookings] = useState<AdminBooking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // � SECURITY: Check if user is logged in
-    if (session === null) {
-      router.push("/");
-      return;
+    if (status === "unauthenticated") { router.replace("/auth/login"); return; }
+    if (status === "authenticated" && session?.user?.userRole !== "superadmin") { router.replace("/"); return; }
+    if (status !== "authenticated") return;
+    let active = true;
+    async function loadWorkspace() {
+      try {
+        const [usersResponse, spotsResponse, bookingsResponse] = await Promise.all([fetch("/api/sadmin/users"), fetch("/api/sadmin/spots"), fetch("/api/sadmin/bookings")]);
+        const [usersPayload, spotsPayload, bookingsPayload] = await Promise.all([usersResponse.json(), spotsResponse.json(), bookingsResponse.json()]);
+        if (!usersResponse.ok || !usersPayload.success) throw new Error(usersPayload.message || "Unable to load users.");
+        if (!spotsResponse.ok || !spotsPayload.success) throw new Error(spotsPayload.message || "Unable to load spots.");
+        if (!bookingsResponse.ok || !bookingsPayload.success) throw new Error(bookingsPayload.message || "Unable to load applications.");
+        if (active) { setUsers(usersPayload.data || []); setSpots(spotsPayload.data || []); setBookings(bookingsPayload.data || []); }
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load operations data.");
+      } finally { if (active) setLoading(false); }
     }
+    loadWorkspace();
+    return () => { active = false; };
+  }, [router, session?.user?.userRole, status]);
 
-    // 🔒 SECURITY: Only allow superadmin to access this page
-    if (session?.user?.userRole !== "superadmin") {
-      console.error(
-        "🚨 SECURITY: Non-superadmin user attempted to access superadmin dashboard",
-      );
-      router.push("/auth/login");
-      return;
-    }
-
-    // ✅ Only proceed if user is authenticated and has superadmin role
-    if (session?.user && session.user.userRole === "superadmin") {
-      fetchOverviewData();
-    }
-  }, [session]);
-
-  // FETCH DATA BASED ON ACTIVE TAB
-  useEffect(() => {
-    switch (activeTab) {
-      case "users":
-        fetchUsers();
-        break;
-      case "spots":
-        fetchSpots();
-        break;
-      case "bookings":
-        fetchBookings();
-        break;
-      case "logs":
-        fetchLogs();
-        break;
-    }
-  }, [activeTab]);
-
-  // -------- FETCH FUNCTIONS --------
-  const fetchOverviewData = async () => {
-    setLoading(true);
-    try {
-      // Fetch initial data for overview
-      await Promise.all([fetchUsers(), fetchSpots(), fetchBookings()]);
-    } catch (err) {
-      console.error("Error fetching overview data:", err);
-    } finally {
-      setLoading(false);
-    }
+  const updateRole = async (userId: string, userRole: Role) => {
+    const result = await apiCall(async () => { const response = await fetch(`/api/sadmin/users/${userId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userRole }) }); const payload = await response.json(); if (!response.ok || !payload.success) throw new Error(payload.message || "Unable to update role."); return payload; }, { successMessage: "User role updated.", errorMessage: "Unable to update user role." });
+    if (result) setUsers((current) => current.map((user) => user._id === userId ? { ...user, userRole } : user));
   };
 
-  const fetchUsers = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/sadmin/users");
-      if (!res.ok) return setUsers([]);
-      const data = await res.json();
-      if (data.success) setUsers(data.data || []);
-    } catch (err) {
-      console.error(err);
-      setUsers([]);
-    } finally {
-      setLoading(false);
-    }
+  const reviewSpot = async (spotId: string, action: "approve" | "reject") => {
+    const result = await apiCall(async () => { const response = await fetch(`/api/sadmin/spots/${spotId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }); const payload = await response.json(); if (!response.ok || !payload.success) throw new Error(payload.message || "Unable to review spot."); return payload; }, { successMessage: `Spot ${action}d.`, errorMessage: "Unable to review spot." });
+    if (result) setSpots((current) => current.map((spot) => spot._id === spotId ? { ...spot, status: action === "approve" ? "approved" : "rejected" } : spot));
   };
 
-  const fetchSpots = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/sadmin/spots");
-      if (!res.ok) return setSpots([]);
-      const data = await res.json();
-      if (data.success) setSpots(data.data || []);
-    } catch (err) {
-      console.error(err);
-      setSpots([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const pendingSpots = useMemo(() => spots.filter((spot) => spot.status === "pending"), [spots]);
+  if (status === "loading" || loading) return <main className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8"><Skeleton className="h-12 w-80" /><Skeleton className="mt-8 h-32 w-full" /><Skeleton className="mt-8 h-96 w-full" /></main>;
 
-  const fetchBookings = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/sadmin/bookings");
-      if (!res.ok) return setBookings([]);
-      const data = await res.json();
-      if (data.success) setBookings(data.data || []);
-    } catch (err) {
-      console.error(err);
-      setBookings([]);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const tabs: { id: Tab; label: string; icon: typeof Users }[] = [{ id: "overview", label: "Overview", icon: Shield }, { id: "users", label: "Users", icon: Users }, { id: "spots", label: "Spots", icon: Map }, { id: "bookings", label: "Applications", icon: CalendarDays }];
 
-  // MOCK LOGS (no API)
-  const fetchLogs = () => {
-    setLoading(true);
-    // Just mock some logs
-    const mockLogs: LogEntry[] = [
-      {
-        id: "1",
-        message: "System started successfully.",
-        type: "info",
-        timestamp: new Date().toISOString(),
-      },
-      {
-        id: "2",
-        message: "User john@example.com updated role to admin.",
-        type: "info",
-        timestamp: new Date().toISOString(),
-      },
-      {
-        id: "3",
-        message: "Spot 'Beach Paradise' approved by Super Admin.",
-        type: "warning",
-        timestamp: new Date().toISOString(),
-      },
-      {
-        id: "4",
-        message: "Booking for 'Mountain View' rejected due to invalid payment.",
-        type: "error",
-        timestamp: new Date().toISOString(),
-      },
-    ];
-    setLogs(mockLogs);
-    setLoading(false);
-  };
+  return <main className="bg-surface-muted"><div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14"><div><p className="text-sm font-bold uppercase tracking-[0.18em] text-brand-600">Operations workspace</p><h1 className="mt-3 text-3xl font-bold tracking-tight text-ink sm:text-4xl">Keep SafeTrip moving well.</h1><p className="mt-3 text-ink-muted">Manage users, review destination submissions, and monitor application activity.</p></div>{error && <div className="mt-6 rounded-xl border border-danger-100 bg-danger-50 px-4 py-3 text-sm text-danger-700" role="alert">{error}</div>}<div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4"><Card className="p-5"><Users className="h-5 w-5 text-brand-600" aria-hidden="true" /><p className="mt-4 text-sm text-ink-muted">Users</p><p className="mt-1 text-3xl font-bold text-ink">{users.length}</p></Card><Card className="p-5"><Map className="h-5 w-5 text-brand-600" aria-hidden="true" /><p className="mt-4 text-sm text-ink-muted">All spots</p><p className="mt-1 text-3xl font-bold text-ink">{spots.length}</p></Card><Card className="p-5"><Shield className="h-5 w-5 text-brand-600" aria-hidden="true" /><p className="mt-4 text-sm text-ink-muted">Pending approvals</p><p className="mt-1 text-3xl font-bold text-ink">{pendingSpots.length}</p></Card><Card className="p-5"><CalendarDays className="h-5 w-5 text-brand-600" aria-hidden="true" /><p className="mt-4 text-sm text-ink-muted">Applications</p><p className="mt-1 text-3xl font-bold text-ink">{bookings.length}</p></Card></div><div className="mt-10 border-b border-border"><div className="flex gap-5 overflow-x-auto" role="tablist" aria-label="Operations sections">{tabs.map(({ id, label, icon: Icon }) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`flex shrink-0 items-center gap-2 border-b-2 px-1 pb-3 text-sm font-semibold ${tab === id ? "border-brand-600 text-brand-700" : "border-transparent text-ink-muted hover:text-ink"}`}><Icon className="h-4 w-4" aria-hidden="true" />{label}</button>)}</div></div>
 
-  // -------- ACTION FUNCTIONS --------
-  const updateUserRole = async (userId: string, newRole: string) => {
-    try {
-      const res = await fetch(`/api/sadmin/users/${userId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userRole: newRole }),
-      });
-      if (res.ok) fetchUsers();
-    } catch (err) {
-      console.error(err);
-    }
-  };
+{tab === "overview" && <section className="mt-8 grid gap-6 lg:grid-cols-2"><Card className="p-6"><h2 className="text-xl font-bold text-ink">Pending spot approvals</h2><p className="mt-2 text-sm text-ink-muted">Review submissions before they appear in the public destination guide.</p><div className="mt-6 space-y-3">{pendingSpots.length ? pendingSpots.slice(0, 5).map((spot) => <div key={spot._id} className="flex flex-col gap-3 rounded-xl border border-border p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-semibold text-ink">{spot.title}</p><p className="mt-1 text-xs text-ink-muted">{spot.ownerId?.name || "Partner"} · {spot.location}</p></div><div className="flex gap-2"><Button size="sm" onClick={() => reviewSpot(spot._id, "approve")}><Check className="h-4 w-4" aria-hidden="true" />Approve</Button><Button size="sm" variant="danger" onClick={() => reviewSpot(spot._id, "reject")}><X className="h-4 w-4" aria-hidden="true" />Reject</Button></div></div>) : <p className="text-sm text-ink-muted">There are no pending spot approvals.</p>}</div></Card><Card className="p-6"><h2 className="text-xl font-bold text-ink">Operational note</h2><p className="mt-3 text-sm leading-6 text-ink-muted">The previous dashboard displayed static logs and hardcoded system status. This view intentionally shows only data returned by the existing superadmin APIs. Audit-log integration remains a backend capability to add separately.</p><div className="mt-6 rounded-xl bg-surface-muted p-4 text-sm text-ink-muted">Live data sources: users, spots, and applications.</div></Card></section>}
 
-  const deleteUser = async (userId: string) => {
-    if (!confirm("Delete this user?")) return;
-    try {
-      const res = await fetch(`/api/sadmin/users/${userId}`, {
-        method: "DELETE",
-      });
-      if (res.ok) setUsers(users.filter((u) => u._id !== userId));
-    } catch (err) {
-      console.error(err);
-    }
-  };
+{tab === "users" && <section className="mt-8"><Card className="overflow-hidden"><div className="border-b border-border p-5 sm:p-6"><h2 className="text-xl font-bold text-ink">User management</h2><p className="mt-2 text-sm text-ink-muted">Update roles through the existing server-authorized endpoint.</p></div>{users.length ? <div className="overflow-x-auto"><table className="min-w-[700px] w-full text-left text-sm"><thead className="bg-surface-muted text-xs uppercase tracking-wider text-ink-muted"><tr><th className="px-5 py-4 font-semibold">User</th><th className="px-5 py-4 font-semibold">Joined</th><th className="px-5 py-4 font-semibold">Role</th></tr></thead><tbody className="divide-y divide-border">{users.map((user) => <tr key={user._id}><td className="px-5 py-4"><p className="font-semibold text-ink">{user.name}</p><p className="mt-1 text-xs text-ink-muted">{user.email}</p></td><td className="px-5 py-4 text-ink-muted">{user.createdAt ? new Date(user.createdAt).toLocaleDateString() : "—"}</td><td className="px-5 py-4"><Select aria-label={`Role for ${user.name}`} value={user.userRole} onChange={(event) => updateRole(user._id, event.target.value as Role)} className="min-h-9 w-40 py-1.5 text-xs"><option value="user">User</option><option value="admin">Admin</option><option value="superadmin">Superadmin</option></Select></td></tr>)}</tbody></table></div> : <EmptyState title="No users found" />}</Card></section>}
 
-  const toggleSpotStatus = async (spotId: string) => {
-    if (!confirm("Toggle spot active status?")) return;
-    try {
-      const res = await fetch(`/api/sadmin/spots/${spotId}`, {
-        method: "DELETE",
-      });
-      if (res.ok) fetchSpots();
-    } catch (err) {
-      console.error(err);
-    }
-  };
+{tab === "spots" && <section className="mt-8"><Card className="overflow-hidden"><div className="border-b border-border p-5 sm:p-6"><h2 className="text-xl font-bold text-ink">Spot management</h2><p className="mt-2 text-sm text-ink-muted">Approve submissions and monitor their current visibility state.</p></div>{spots.length ? <div className="divide-y divide-border">{spots.map((spot) => <div key={spot._id} className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center"><ImageWithFallback src={spot.images?.[0]} alt={spot.title} className="h-20 w-full rounded-xl sm:w-28" /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-ink">{spot.title}</h3><StatusBadge status={spot.status} /><Badge tone={spot.isActive ? "success" : "danger"}>{spot.isActive ? "Active" : "Disabled"}</Badge></div><p className="mt-1 text-sm text-ink-muted">{spot.location} · Owned by {spot.ownerId?.name || "Partner"}</p></div>{spot.status === "pending" && <div className="flex gap-2"><Button size="sm" onClick={() => reviewSpot(spot._id, "approve")}>Approve</Button><Button size="sm" variant="danger" onClick={() => reviewSpot(spot._id, "reject")}>Reject</Button></div>}</div>)}</div> : <EmptyState title="No spots found" />}</Card></section>}
 
-  const approveSpot = async (spotId: string) => {
-    const notes = prompt("Review notes (optional):");
-    if (notes === null) return;
-    try {
-      const res = await fetch(`/api/sadmin/spots/${spotId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "approve", reviewNotes: notes }),
-      });
-      if (res.ok) fetchSpots();
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const rejectSpot = async (spotId: string) => {
-    const notes = prompt("Rejection reason:");
-    if (!notes) return alert("Reason required");
-    try {
-      const res = await fetch(`/api/sadmin/spots/${spotId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reject", reviewNotes: notes }),
-      });
-      if (res.ok) fetchSpots();
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  // -------- UTIL FUNCTIONS --------
-  const getRoleColor = (role: string) => {
-    if (role === "superadmin") return "bg-purple-100 text-purple-800";
-    if (role === "admin") return "bg-blue-100 text-blue-800";
-    return "bg-gray-100 text-gray-800";
-  };
-
-  const getStatusColor = (status: string) => {
-    if (status === "approved" || status === "accepted")
-      return "bg-green-100 text-green-800";
-    if (status === "rejected") return "bg-red-100 text-red-800";
-    if (status === "pending") return "bg-yellow-100 text-yellow-800";
-    return "bg-gray-100 text-gray-800";
-  };
-
-  const getLogColor = (type: string) => {
-    if (type === "info") return "text-blue-600";
-    if (type === "warning") return "text-yellow-600";
-    if (type === "error") return "text-red-600";
-    return "text-gray-800";
-  };
-
-  const tabs = [
-    { id: "overview" as TabType, label: "Overview", icon: "📊" },
-    { id: "users" as TabType, label: "Manage Users", icon: "👥" },
-    { id: "spots" as TabType, label: "Manage Spots", icon: "🏖️" },
-    { id: "bookings" as TabType, label: "All Bookings", icon: "📅" },
-    { id: "logs" as TabType, label: "Logs", icon: "📝" },
-  ];
-
-  return (
-    <div className="min-h-screen flex bg-gray-100">
-      {/* SIDEBAR */}
-      <aside className="w-64 bg-white border-r shadow-sm flex flex-col">
-        <div className="p-6 border-b">
-          <h1 className="text-xl font-bold">Super Admin</h1>
-          <p className="text-xs text-gray-500">Control Center</p>
-        </div>
-        <nav className="flex-1 py-4 space-y-1">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`w-full flex items-center px-5 py-3 text-sm font-medium rounded-r-full transition-all ${
-                activeTab === tab.id
-                  ? "bg-blue-600 text-white shadow"
-                  : "text-gray-700 hover:bg-gray-100"
-              }`}
-            >
-              <span className="mr-3">{tab.icon}</span>
-              {tab.label}
-            </button>
-          ))}
-        </nav>
-      </aside>
-
-      {/* MAIN CONTENT */}
-      <main className="flex-1 p-8 max-w-7xl mx-auto">
-        <header className="bg-white rounded-xl shadow p-8 mb-8 border">
-          <h1 className="text-3xl font-bold mb-2">Super Admin Dashboard</h1>
-          <p className="text-gray-600">Welcome, {session?.user?.name}</p>
-        </header>
-
-        <section className="space-y-8">
-          {/* OVERVIEW */}
-          {activeTab === "overview" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              <DashboardCard
-                title="Total Users"
-                count={users.length}
-                icon="👥"
-                color="blue"
-              />
-              <DashboardCard
-                title="Total Spots"
-                count={spots.length}
-                icon="🏖️"
-                color="green"
-              />
-              <DashboardCard
-                title="Total Bookings"
-                count={bookings.length}
-                icon="📅"
-                color="yellow"
-              />
-              <DashboardCard
-                title="System Status"
-                count="Online"
-                icon="👑"
-                color="purple"
-              />
-            </div>
-          )}
-
-          {/* USERS */}
-          {activeTab === "users" && (
-            <TableCard
-              title="Users"
-              loading={loading}
-              columns={["User", "Role", "Joined", "Actions"]}
-            >
-              {users.map((user) => (
-                <tr key={user._id} className="border-b">
-                  <td className="px-6 py-4">
-                    <div className="font-medium">{user.name}</div>
-                    <div className="text-gray-500">{user.email}</div>
-                  </td>
-                  <td className="px-6 py-4">
-                    <span
-                      className={`px-2 py-1 rounded-full text-xs font-semibold ${getRoleColor(
-                        user.userRole,
-                      )}`}
-                    >
-                      {user.userRole}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 text-gray-500">
-                    {new Date(user.createdAt).toLocaleDateString()}
-                  </td>
-                  <td className="px-6 py-4 space-x-2">
-                    <select
-                      value={user.userRole}
-                      onChange={(e) => updateUserRole(user._id, e.target.value)}
-                      className="border rounded px-2 py-1 text-xs"
-                    >
-                      <option value="user">User</option>
-                      <option value="admin">Admin</option>
-                      <option value="superadmin">Super Admin</option>
-                    </select>
-                    <button
-                      className="text-red-600 hover:text-red-800"
-                      onClick={() => deleteUser(user._id)}
-                    >
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </TableCard>
-          )}
-
-          {/* SPOTS */}
-          {activeTab === "spots" && (
-            <TableCard
-              title="Spots"
-              loading={loading}
-              columns={[
-                "Title",
-                "Location",
-                "Price",
-                "Owner",
-                "Status",
-                "Actions",
-              ]}
-            >
-              {spots.map((spot) => (
-                <tr key={spot._id} className="border-b">
-                  <td className="px-6 py-4">{spot.title || "N/A"}</td>
-                  <td className="px-6 py-4">{spot.location || "N/A"}</td>
-                  <td className="px-6 py-4">
-                    ₱{spot.price?.toLocaleString() ?? 0}
-                  </td>
-                  <td className="px-6 py-4">{spot.ownerId?.name ?? "N/A"}</td>
-                  <td className="px-6 py-4">
-                    <span
-                      className={`px-2 py-1 text-xs rounded-full ${getStatusColor(
-                        spot.status,
-                      )}`}
-                    >
-                      {spot.status}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 space-x-2">
-                    {spot.status === "pending" && (
-                      <>
-                        <button
-                          onClick={() => approveSpot(spot._id)}
-                          className="bg-green-500 px-2 py-1 text-white rounded text-xs"
-                        >
-                          Approve
-                        </button>
-                        <button
-                          onClick={() => rejectSpot(spot._id)}
-                          className="bg-red-500 px-2 py-1 text-white rounded text-xs"
-                        >
-                          Reject
-                        </button>
-                      </>
-                    )}
-                    {spot.status === "approved" && (
-                      <button
-                        onClick={() => toggleSpotStatus(spot._id)}
-                        className="bg-gray-500 px-2 py-1 text-white rounded text-xs"
-                      >
-                        {spot.isActive ? "Disable" : "Enable"}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </TableCard>
-          )}
-
-          {/* BOOKINGS */}
-          {activeTab === "bookings" && (
-            <TableCard
-              title="Bookings"
-              loading={loading}
-              columns={["User", "Spot", "Status", "Applied"]}
-            >
-              {bookings.map((booking) => (
-                <tr key={booking._id} className="border-b">
-                  <td className="px-6 py-4">{booking.userId?.name ?? "N/A"}</td>
-                  <td className="px-6 py-4">
-                    {booking.spotId?.title ?? "N/A"}
-                  </td>
-                  <td className="px-6 py-4">
-                    <span
-                      className={`px-2 py-1 text-xs rounded-full ${getStatusColor(
-                        booking.status,
-                      )}`}
-                    >
-                      {booking.status}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4">
-                    {new Date(booking.createdAt).toLocaleDateString()}
-                  </td>
-                </tr>
-              ))}
-            </TableCard>
-          )}
-
-          {/* LOGS */}
-          {activeTab === "logs" && (
-            <TableCard
-              title="System Logs"
-              loading={loading}
-              columns={["Time", "Type", "Message"]}
-            >
-              {logs.map((log) => (
-                <tr key={log.id} className="border-b">
-                  <td className="px-6 py-4">
-                    {new Date(log.timestamp).toLocaleString()}
-                  </td>
-                  <td
-                    className={`px-6 py-4 font-semibold ${getLogColor(
-                      log.type,
-                    )}`}
-                  >
-                    {log.type.toUpperCase()}
-                  </td>
-                  <td className="px-6 py-4">{log.message}</td>
-                </tr>
-              ))}
-            </TableCard>
-          )}
-        </section>
-      </main>
-    </div>
-  );
-}
-
-// -------- REUSABLE COMPONENTS --------
-function DashboardCard({
-  title,
-  count,
-  icon,
-  color,
-}: {
-  title: string;
-  count: number | string;
-  icon: string;
-  color: string;
-}) {
-  const bgColor = `bg-${color}-500`;
-  return (
-    <div className="bg-white rounded-xl shadow p-6 border hover:shadow-md transition">
-      <div className="flex items-center">
-        <div
-          className={`${bgColor} text-white w-10 h-10 rounded-full flex items-center justify-center`}
-        >
-          {icon}
-        </div>
-        <div className="ml-4">
-          <p className="text-sm text-gray-500">{title}</p>
-          <p className="text-2xl font-bold">{count}</p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function TableCard({
-  title,
-  loading,
-  columns,
-  children,
-}: {
-  title: string;
-  loading: boolean;
-  columns: string[];
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="bg-white rounded-xl shadow border p-6">
-      <h2 className="text-lg font-bold mb-4">{title}</h2>
-      <div className="overflow-auto rounded-lg border max-h-[400px]">
-        {loading ? (
-          <div className="p-6 text-center">Loading...</div>
-        ) : (
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 border-b">
-              <tr>
-                {columns.map((col) => (
-                  <th key={col} className="px-6 py-3 text-left">
-                    {col}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>{children}</tbody>
-          </table>
-        )}
-      </div>
-    </div>
-  );
+{tab === "bookings" && <section className="mt-8"><Card className="overflow-hidden"><div className="border-b border-border p-5 sm:p-6"><h2 className="text-xl font-bold text-ink">Application monitoring</h2><p className="mt-2 text-sm text-ink-muted">Read-only overview from the existing superadmin application endpoint.</p></div>{bookings.length ? <div className="overflow-x-auto"><table className="min-w-[720px] w-full text-left text-sm"><thead className="bg-surface-muted text-xs uppercase tracking-wider text-ink-muted"><tr><th className="px-5 py-4 font-semibold">Traveler</th><th className="px-5 py-4 font-semibold">Spot</th><th className="px-5 py-4 font-semibold">Applied</th><th className="px-5 py-4 font-semibold">Status</th></tr></thead><tbody className="divide-y divide-border">{bookings.map((booking) => <tr key={booking._id}><td className="px-5 py-4"><p className="font-semibold text-ink">{booking.userId?.name || "Traveler"}</p><p className="mt-1 text-xs text-ink-muted">{booking.userId?.email || "—"}</p></td><td className="px-5 py-4"><p className="font-semibold text-ink">{booking.spotId?.title || "Unavailable"}</p><p className="mt-1 text-xs text-ink-muted">{booking.spotId?.location || "—"}</p></td><td className="px-5 py-4 text-ink-muted">{new Date(booking.createdAt).toLocaleDateString()}</td><td className="px-5 py-4"><StatusBadge status={booking.status} /></td></tr>)}</tbody></table></div> : <EmptyState title="No applications found" />}</Card></section>}
+      </div></main>;
 }

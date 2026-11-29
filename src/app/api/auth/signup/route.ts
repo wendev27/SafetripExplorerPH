@@ -34,7 +34,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           message: "Invalid signup data",
-          errors: parsed.error.issues.map((err: any) => ({
+          errors: parsed.error.issues.map((err) => ({
             field: err.path.join("."),
             message: err.message,
           })),
@@ -70,14 +70,14 @@ export async function POST(req: Request) {
         { message: "User created successfully" },
         { status: 201, headers },
       );
-    } catch (dbError: any) {
+    } catch (dbError: unknown) {
       console.error(" Database creation error:", dbError);
       return NextResponse.json(
         { message: "Failed to create user in database" },
         { status: 500, headers },
       );
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error(" Critical signup error:", err);
     return NextResponse.json(
       { message: "Internal server error" },

@@ -1,4 +1,5 @@
-import NextAuth, { AuthOptions, DefaultSession } from "next-auth";
+import NextAuth, { AuthOptions, DefaultSession, type Session, type User } from "next-auth";
+import type { JWT } from "next-auth/jwt";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { compare } from "bcryptjs";
 import connectDB from "@/lib/db";
@@ -28,6 +29,21 @@ declare module "next-auth" {
     userRole?: "user" | "admin" | "superadmin";
   }
 }
+
+declare module "next-auth/jwt" {
+  interface JWT {
+    id?: string;
+    role?: string;
+    userRole?: "user" | "admin" | "superadmin";
+  }
+}
+
+type SessionWithRole = Session & {
+  user: Session["user"] & {
+    role?: string;
+    userRole?: "user" | "admin" | "superadmin";
+  };
+};
 
 /**
  * SECURITY: Ensure we always have a strong secret in production.
@@ -127,12 +143,17 @@ export const authOptions: AuthOptions = {
   // callbacks to transfer properties into JWT & Session
   callbacks: {
     // token: JWT, user: returned user from authorize() | AdapterUser
-    async jwt({ token, user }: { token: any; user?: any }) {
+    async jwt({ token, user }: { token: JWT; user?: User }) {
       if (user) {
         // user may include id, role, userRole
-        if (user.id) token.id = user.id;
-        if (user.role) token.role = user.role;
-        if (user.userRole) token.userRole = user.userRole;
+        const appUser = user as User & {
+          id?: string;
+          role?: string;
+          userRole?: "user" | "admin" | "superadmin";
+        };
+        if (appUser.id) token.id = appUser.id;
+        if (appUser.role) token.role = appUser.role;
+        if (appUser.userRole) token.userRole = appUser.userRole;
       } else if (token.id) {
         // SECURITY: Refresh authorization claims from the current database
         // record so role changes take effect without waiting for JWT expiry.
@@ -149,7 +170,7 @@ export const authOptions: AuthOptions = {
     },
 
     // session receives token -> attach id & userRole to session.user
-    async session({ session, token }: { session: any; token: any }) {
+    async session({ session, token }: { session: SessionWithRole; token: JWT }) {
       // ensure session.user exists (DefaultSession shape)
       if (token) {
         session.user = session.user || {};

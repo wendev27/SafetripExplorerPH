@@ -1,9 +1,16 @@
-// src/app/features/spots/user/check-spot/[id]/page.tsx
 "use client";
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
+import { ArrowLeft, Check, MapPin, Send, Star } from "lucide-react";
+import { useApiToast } from "@/hooks/use-api-toast";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ImageWithFallback } from "@/components/ui/image-with-fallback";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface Spot {
   _id: string;
@@ -21,9 +28,7 @@ interface Review {
   rating: number;
   comment: string;
   createdAt: string;
-  userId?: {
-    name?: string;
-  };
+  userId?: { name?: string } | null;
 }
 
 interface ReviewsData {
@@ -32,270 +37,133 @@ interface ReviewsData {
   averageRating: number;
 }
 
+function Stars({ rating }: { rating: number }) {
+  return (
+    <div className="flex gap-0.5" aria-label={`${rating.toFixed(1)} out of 5 stars`}>
+      {[1, 2, 3, 4, 5].map((star) => (
+        <Star key={star} className={`h-4 w-4 ${star <= Math.round(rating) ? "fill-sun-400 text-sun-500" : "text-border"}`} aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+
 export default function SpotPage() {
-  const { id } = useParams();
+  const params = useParams<{ id: string }>();
+  const spotId = Array.isArray(params.id) ? params.id[0] : params.id;
   const router = useRouter();
   const { data: session } = useSession();
+  const { apiCall } = useApiToast();
   const [spot, setSpot] = useState<Spot | null>(null);
   const [reviewsData, setReviewsData] = useState<ReviewsData | null>(null);
-  const [reviewsLoading, setReviewsLoading] = useState(false);
-  const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reviewsLoading, setReviewsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
-    fetch(`/api/shared/spots?id=${id}`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-        return res.json();
-      })
-      .then((data) => {
-        if (data.success && data.data) setSpot(data.data);
-        else setSpot(null);
-      })
-      .catch((error) => {
-        console.error("Fetch error:", error);
-        setSpot(null);
-      })
-      .finally(() => setLoading(false));
-  }, [id]);
-
-  useEffect(() => {
-    if (!id) return;
-    setReviewsError(null);
-    setReviewsLoading(true);
-    fetch(`/api/reviews?spotId=${id}`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-        return res.json();
-      })
-      .then((data) => {
-        if (data?.success) setReviewsData(data.data);
-        else setReviewsData(null);
-      })
-      .catch((error) => {
-        console.error("Error fetching reviews:", error);
-        setReviewsData(null);
-        setReviewsError("Unable to load reviews at this time.");
-      })
-      .finally(() => setReviewsLoading(false));
-  }, [id]);
-
-  const renderStars = (rating: number) => {
-    const r = Math.round(rating);
-    return (
-      <div className="flex">
-        {[1, 2, 3, 4, 5].map((star) => (
-          <span
-            key={star}
-            className={star <= r ? "text-yellow-400" : "text-gray-300"}
-          >
-            ★
-          </span>
-        ))}
-      </div>
-    );
-  };
-
-  const formatDate = (dateString: string) => {
-    const d = new Date(dateString);
-    if (Number.isNaN(d.getTime())) return "";
-    return d.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-  };
+    let active = true;
+    async function loadPage() {
+      setLoading(true);
+      setReviewsLoading(true);
+      setError(null);
+      try {
+        const [spotResponse, reviewsResponse] = await Promise.all([
+          fetch(`/api/shared/spots?id=${spotId}`),
+          fetch(`/api/reviews?spotId=${spotId}`),
+        ]);
+        const spotPayload = await spotResponse.json();
+        const reviewPayload = await reviewsResponse.json();
+        if (!spotResponse.ok || !spotPayload.success) throw new Error(spotPayload.message || "Destination not found.");
+        if (active) {
+          setSpot(spotPayload.data);
+          setReviewsData(reviewPayload.success ? reviewPayload.data : null);
+        }
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Unable to load this destination.");
+      } finally {
+        if (active) {
+          setLoading(false);
+          setReviewsLoading(false);
+        }
+      }
+    }
+    if (spotId) loadPage();
+    return () => {
+      active = false;
+    };
+  }, [spotId]);
 
   const handleApply = async () => {
     if (!session?.user) {
       router.push("/auth/login");
       return;
     }
-    setApplying(true);
 
-    try {
-      const res = await fetch("/api/user/apply-spot", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spotId: id }),
-      });
-      const data = await res.json();
-      if (data.success) alert("Application submitted!");
-      else alert(data.message || "Error applying");
-    } catch {
-      alert("Error applying");
-    } finally {
-      setApplying(false);
-    }
+    setApplying(true);
+    await apiCall(
+      async () => {
+        const response = await fetch("/api/user/apply-spot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ spotId }),
+        });
+        const payload = await response.json();
+        if (!response.ok || !payload.success) throw new Error(payload.message || "Unable to submit application.");
+        return payload;
+      },
+      {
+        successMessage: "Application submitted successfully.",
+        errorMessage: "Unable to submit your application.",
+      },
+    );
+    setApplying(false);
   };
 
+  if (loading) {
+    return <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8"><Skeleton className="h-8 w-24" /><Skeleton className="mt-6 h-72 w-full" /><Skeleton className="mt-6 h-96 w-full" /></main>;
+  }
+
+  if (!spot || error) {
+    return <main className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8"><EmptyState title="Destination unavailable" description={error || "We could not find this destination."} action={<Button variant="outline" onClick={() => router.back()}>Go back</Button>} /></main>;
+  }
+
   return (
-    <div className="h-min-screen mt-[100px] flex flex-col justify-between p-6 max-w-4xl mx-auto">
-      {/* Back Button */}
-      <div className="mb-6">
-        <button
-          onClick={() => router.back()}
-          className="inline-flex items-center gap-2 text-gray-600 hover:text-gray-800 transition"
-        >
-          <span className="text-xl">←</span>
-          <span className="font-medium">Back</span>
-        </button>
-      </div>
-
-      {/* Content */}
-      <div className="flex-1">
-        {loading ? (
-          <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-6 flex justify-center items-center h-64">
-            Loading spot...
-          </div>
-        ) : spot ? (
-          <>
-            {/* Images */}
-            {spot.images?.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8 rounded-xl overflow-hidden">
-                {spot.images.map((img, i) => (
-                  <img
-                    key={i}
-                    src={img}
-                    alt={spot.title ?? "Spot image"}
-                    className="w-full h-56 object-cover rounded-xl shadow-sm"
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* Spot Card */}
-            <div className="bg-white p-6 rounded-2xl shadow-md border border-gray-100">
-              <h1 className="text-3xl font-bold mb-2 text-gray-900">
-                {spot.title ?? "Untitled"}
-              </h1>
-              <p className="text-gray-500 mb-4 text-sm">
-                {spot.location ?? "No location"}
-              </p>
-              <p className="text-gray-700 mb-6 leading-relaxed">
-                {spot.description ?? "No description"}
-              </p>
-              <p className="text-2xl font-semibold text-green-600 mb-6">
-                ₱{spot.price?.toLocaleString() ?? "0"}
-              </p>
-
-              {/* Amenities */}
-              {spot.amenities?.length > 0 && (
-                <div className="flex flex-wrap gap-2 mb-8">
-                  {spot.amenities.map((a, i) => (
-                    <span
-                      key={i}
-                      className="bg-blue-50 text-blue-700 px-3 py-1 rounded-full text-sm border border-blue-100"
-                    >
-                      {a}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {/* Apply Button */}
-              <button
-                onClick={handleApply}
-                disabled={applying}
-                className="w-full bg-gradient-to-r from-blue-600 to-purple-600 text-white py-3 rounded-xl font-semibold hover:opacity-90 transition shadow-md"
-              >
-                {applying ? "Applying..." : "Apply for this Spot"}
-              </button>
-
-              <div className="mt-10">
-                <h2 className="text-2xl font-bold mb-4 text-gray-900">
-                  Reviews & Ratings
-                </h2>
-
-                {reviewsLoading ? (
-                  <div className="text-gray-600">Loading reviews...</div>
-                ) : reviewsData ? (
-                  <>
-                    <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 mb-6">
-                      <div className="flex items-center gap-4">
-                        <div className="text-center">
-                          <div className="text-3xl font-bold text-yellow-600">
-                            {reviewsData.averageRating ?? 0}
-                          </div>
-                          <div className="flex justify-center">
-                            {renderStars(reviewsData.averageRating ?? 0)}
-                          </div>
-                          <div className="text-sm text-gray-600 mt-1">
-                            {reviewsData.totalReviews ?? 0} review
-                            {(reviewsData.totalReviews ?? 0) === 1 ? "" : "s"}
-                          </div>
-                        </div>
-                        <div className="flex-1 text-sm text-gray-600">
-                          Average rating from {reviewsData.totalReviews ?? 0}{" "}
-                          visitor
-                          {(reviewsData.totalReviews ?? 0) === 1 ? "" : "s"}
-                        </div>
-                      </div>
-                    </div>
-
-                    {reviewsData.reviews?.length ? (
-                      <div className="space-y-4">
-                        <h3 className="text-lg font-semibold text-gray-900">
-                          Recent Reviews
-                        </h3>
-                        {reviewsData.reviews.map((review) => {
-                          const reviewerName =
-                            review.userId?.name?.trim() || "Anonymous";
-                          const initial = reviewerName
-                            ? reviewerName.charAt(0).toUpperCase()
-                            : "A";
-                          return (
-                            <div
-                              key={review._id}
-                              className="bg-white border border-gray-100 rounded-xl p-4 shadow-sm"
-                            >
-                              <div className="flex items-start justify-between gap-4">
-                                <div className="flex items-center gap-3">
-                                  <div className="w-9 h-9 bg-blue-600 rounded-full flex items-center justify-center text-white text-sm font-bold">
-                                    {initial}
-                                  </div>
-                                  <div>
-                                    <div className="font-medium text-gray-900">
-                                      {reviewerName}
-                                    </div>
-                                    <div className="text-sm text-gray-500">
-                                      {formatDate(review.createdAt)}
-                                    </div>
-                                  </div>
-                                </div>
-                                {renderStars(review.rating)}
-                              </div>
-                              <p className="text-gray-700 mt-3">
-                                {review.comment}
-                              </p>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="text-center py-8 text-gray-500">
-                        <p>
-                          No reviews yet. Be the first to review after visiting!
-                        </p>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="text-center py-8 text-gray-500">
-                    <p>{reviewsError ?? "No reviews available."}</p>
-                  </div>
-                )}
-              </div>
+    <main className="bg-surface-muted">
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-12">
+        <button type="button" onClick={() => router.back()} className="inline-flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-semibold text-ink-muted hover:bg-surface hover:text-ink"><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to destinations</button>
+        <div className="mt-6 grid gap-8 lg:grid-cols-[1.1fr_0.9fr]">
+          <div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(spot.images?.length ? spot.images : [null, null]).slice(0, 4).map((image, index) => (
+                <ImageWithFallback key={`${image}-${index}`} src={image} alt={`${spot.title} view ${index + 1}`} className={`h-64 w-full rounded-2xl ${index === 0 ? "sm:col-span-2 sm:h-80" : "h-48"}`} />
+              ))}
             </div>
-          </>
-        ) : (
-          <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-6 text-center h-64 flex items-center justify-center">
-            Spot not found
+            <div className="mt-8">
+              <div className="flex flex-wrap items-center gap-3"><Badge tone="brand">{spot.category || "Destination"}</Badge><span className="inline-flex items-center gap-1.5 text-sm text-ink-muted"><MapPin className="h-4 w-4 text-brand-600" aria-hidden="true" /> {spot.location || "Philippines"}</span></div>
+              <h1 className="mt-4 text-4xl font-bold tracking-tight text-ink">{spot.title}</h1>
+              <p className="mt-5 text-base leading-8 text-ink-muted">{spot.description}</p>
+              {spot.amenities?.length > 0 && <div className="mt-7"><h2 className="text-sm font-bold uppercase tracking-[0.14em] text-ink-muted">Good to know</h2><div className="mt-3 flex flex-wrap gap-2">{spot.amenities.map((amenity) => <Badge key={amenity} tone="neutral"><Check className="mr-1 h-3.5 w-3.5 text-brand-600" aria-hidden="true" />{amenity}</Badge>)}</div></div>}
+            </div>
           </div>
-        )}
+
+          <Card className="h-fit lg:sticky lg:top-24">
+            <CardHeader>
+              <p className="text-sm font-semibold text-ink-muted">Starting from</p>
+              <p className="mt-1 text-3xl font-bold text-brand-700">₱{spot.price?.toLocaleString() ?? "—"}</p>
+              <p className="mt-1 text-sm text-ink-muted">per application</p>
+              <Button type="button" onClick={handleApply} disabled={applying} size="lg" className="mt-6 w-full"><Send className="h-4 w-4" aria-hidden="true" />{applying ? "Submitting..." : session?.user ? "Apply for this spot" : "Sign in to apply"}</Button>
+              <p className="mt-3 text-center text-xs leading-5 text-ink-muted">Applications are reviewed through the SafeTrip workflow.</p>
+            </CardHeader>
+          </Card>
+        </div>
+
+        <section className="mt-14" aria-labelledby="reviews-title">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-sm font-bold uppercase tracking-[0.14em] text-brand-600">Traveler feedback</p><h2 id="reviews-title" className="mt-2 text-2xl font-bold text-ink">Reviews & ratings</h2></div>{reviewsData && <div className="flex items-center gap-2"><Stars rating={reviewsData.averageRating || 0} /><span className="text-sm text-ink-muted">{reviewsData.averageRating?.toFixed(1) || "0.0"} · {reviewsData.totalReviews || 0} reviews</span></div>}</div>
+          <div className="mt-6">
+            {reviewsLoading ? <Skeleton className="h-32 w-full" /> : reviewsData?.reviews?.length ? <div className="grid gap-4 md:grid-cols-2">{reviewsData.reviews.map((review) => { const name = review.userId?.name?.trim() || "Anonymous traveler"; return <Card key={review._id} className="p-5"><div className="flex items-start justify-between gap-4"><div><p className="font-semibold text-ink">{name}</p><p className="mt-1 text-xs text-ink-muted">{new Date(review.createdAt).toLocaleDateString()}</p></div><Stars rating={review.rating} /></div><p className="mt-4 text-sm leading-6 text-ink-muted">{review.comment}</p></Card>; })}</div> : <EmptyState title="No reviews yet" description="Be the first traveler to share what you thought after your visit." icon={<Star className="h-8 w-8" aria-hidden="true" />} />}
+          </div>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }

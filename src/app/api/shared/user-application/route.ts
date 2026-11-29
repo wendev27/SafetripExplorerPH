@@ -6,7 +6,6 @@ import mongoose from "mongoose";
 import { authOptions } from "../../auth/[...nextauth]/route";
 
 import UserApplication from "@/services/models/UserApplication";
-import User from "@/services/models/User";
 
 // SECURITY: Shared schema for user applications.
 const sharedApplicationSchema = z.object({
@@ -52,7 +51,7 @@ export async function POST(req: Request) {
     });
 
     return NextResponse.json({ success: true, data: newApp });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
       { success: false, message: "Server error" },
       { status: 500 }
